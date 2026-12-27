@@ -2,13 +2,35 @@
 
 This bundle reproduces the empirical numbers reported in **From Scores to Signs: Pairwise Win-Rate Estimation with Calibrated LLM Judges** using the public CJE Arena sample.
 
-## What does a correct comparison tell us?
+## Is it easier for an LLM to compare two answers or to score each one?
 
-In a [pair of movie reviews](https://github.com/acmi-lab/counterfactually-augmented-data/blob/6f232a1d2a11462a30ce08fb4825b734ab30828e/sentiment/combined/paired/test_paired.tsv#L2-L3),
-a sentiment classifier gave the negative original an 89.0% chance of being
-positive and the positive rewrite a 97.5% chance. It got the order right.
-At a 50% cutoff it called both positive. The [blog post](https://www.gojiberries.io/comparative-advantage-calibrated-pairwise-win-rates-from-llm-judge-scores/)
-uses this distinction to ask what we can learn from an LLM judge.
+Ask the same LLM to rank summaries in two ways. Give it one summary at a
+time and sort its scores. Then show it two at a time and combine its
+preferences into a ranking. Which ranking agrees more closely with human
+judgments?
+
+Both studies below report Spearman rank correlations with human ratings
+on SummEval. For each model, compare the two methods on coherence,
+consistency, fluency and relevance. Counting each model and criterion once
+gives the following results from Table 1 in each paper.
+
+| Study and rows compared | Higher correlation for comparisons | Equal as printed | Lower |
+|---|---:|---:|---:|
+| [Liusie et al.](https://aclanthology.org/2024.eacl-long.8.pdf#page=6) · Comparative Assessment vs. Prompt Scoring | 20 | 4 | 0 |
+| [Liu et al.](https://arxiv.org/pdf/2403.16950#page=8) · PAIRS-beam vs. Scoring | 14 | 0 | 2 |
+
+For example, GPT-4 Turbo's correlation with human judgments of coherence
+rose from 0.44 to 0.53 in Liu et al. On consistency, Mistral 7B fell from
+0.37 to 0.30 and GPT-3.5 Turbo from 0.49 to 0.45. The counts describe the
+published tables. The criteria share summaries and the methods can use
+different numbers of calls. Liusie et al. compare every pair in both orders.
+
+## What can we learn from scores we already have?
+
+The [CJE sample](https://github.com/cimo-labs/cje/tree/4a0cd9cbadba4e28040b243c2d5cf16d8d43d19e/examples/arena_sample)
+has only separate scores. Subtracting them tells us how often the judge
+and the oracle agree on the order. We would need a second set of judgments
+with both answers in the prompt to do the comparison above.
 
 The 480 labeled base responses answer **480 different prompts**. Of the
 111,400 pairs on which the oracle preferred one response, the judge tied on
@@ -36,7 +58,12 @@ right and tied 21 times. The parallel-universe policy won 9 of 15 and had
 the higher mean oracle score (0.743 vs. 0.656). The reported difference
 of −0.087 is **base minus probe**.
 
+### Separate check of win probabilities
+
 [Check the forecasts](check_transfer.py) against the [held-out results](test_outputs/held_out_prompts.csv).
+This asks how well the probabilities travel from one set of prompts to another.
+It does not test whether an LLM judges better when shown both answers together.
+
 We set aside all 143 distinct probe prompt IDs **before** forming pairs.
 The remaining 426 labeled base responses give 87,710 pairs with unequal
 oracle scores. Fitting the same logistic model gives a slope of 4.306.
