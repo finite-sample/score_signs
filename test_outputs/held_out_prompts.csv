@@ -1,0 +1,4 @@
+policy,matched,pairs,judge_ties,correct,wrong,base_wins,base_win_rate,predicted_base_win_rate,mean_oracle_base_minus_probe,brier
+clone,17,14,12,0,2,8,0.571429,0.481278,0.003571,0.271265
+parallel_universe_prompt,18,15,9,4,2,6,0.400000,0.505665,-0.087333,0.237889
+unhelpful,20,20,2,18,0,20,1.000000,0.864778,0.645000,0.039688

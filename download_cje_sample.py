@@ -7,7 +7,8 @@ import argparse
 import pathlib
 import urllib.request
 
-BASE = "https://raw.githubusercontent.com/cimo-labs/cje/main/examples/arena_sample"
+REVISION = "4a0cd9cbadba4e28040b243c2d5cf16d8d43d19e"
+BASE = f"https://raw.githubusercontent.com/cimo-labs/cje/{REVISION}/examples/arena_sample"
 FILES = {
     "fresh_draws/base_responses.jsonl": "base_responses.jsonl",
     "probe_slice/clone_probe.jsonl": "clone_probe.jsonl",

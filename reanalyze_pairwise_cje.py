@@ -82,7 +82,6 @@ def fit_symmetric_logit(signal: np.ndarray, outcome: np.ndarray) -> Tuple[float,
     # This configuration matches the bundled beta and Brier score exactly.
     model = LogisticRegression(
         fit_intercept=False,
-        penalty="l2",
         C=2.0,
         solver="lbfgs",
         max_iter=10000,
