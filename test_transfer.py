@@ -19,12 +19,8 @@ class TestTransfer(unittest.TestCase):
         self.assertEqual(fit_margin(data, {3}), (n, pairs, beta))
 
     def test_swap_policies_and_keep_judge_ties(self):
-        base = pd.DataFrame(
-            {"judge_score": [0.9, 0.8, 0.1], "oracle_label": [0.6, 0.7, 0.4]}
-        )
-        probe = pd.DataFrame(
-            {"judge_score": [0.8, 0.8, 0.9], "oracle_label": [0.8, 0.9, 0.4]}
-        )
+        base = pd.DataFrame({"judge_score": [0.9, 0.8, 0.1], "oracle_label": [0.6, 0.7, 0.4]})
+        probe = pd.DataFrame({"judge_score": [0.8, 0.8, 0.9], "oracle_label": [0.8, 0.9, 0.4]})
         ab = compare(base, probe.iloc[::-1], 1.0)
         ba = compare(probe, base, 1.0)
         self.assertEqual((ab["matched"], ab["pairs"], ab["judge_ties"]), (3, 2, 1))
@@ -32,9 +28,5 @@ class TestTransfer(unittest.TestCase):
         self.assertAlmostEqual(ab["mean_oracle_base_minus_probe"], -0.2)
         self.assertAlmostEqual(ba["mean_oracle_base_minus_probe"], 0.2)
         self.assertAlmostEqual(ab["brier"], ba["brier"])
-        self.assertAlmostEqual(
-            ab["predicted_base_win_rate"], (1 / (1 + np.exp(-0.1)) + 0.5) / 2
-        )
-        self.assertAlmostEqual(
-            ab["predicted_base_win_rate"] + ba["predicted_base_win_rate"], 1
-        )
+        self.assertAlmostEqual(ab["predicted_base_win_rate"], (1 / (1 + np.exp(-0.1)) + 0.5) / 2)
+        self.assertAlmostEqual(ab["predicted_base_win_rate"] + ba["predicted_base_win_rate"], 1)

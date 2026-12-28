@@ -19,6 +19,10 @@ gives the following results from Table 1 in each paper.
 | [Liusie et al.](https://aclanthology.org/2024.eacl-long.8.pdf#page=6) · Comparative Assessment vs. Prompt Scoring | 20 | 4 | 0 |
 | [Liu et al.](https://arxiv.org/pdf/2403.16950#page=8) · PAIRS-beam vs. Scoring | 14 | 0 | 2 |
 
+Against G-Eval, which uses more detailed scoring prompts, the corresponding
+counts are 17 higher and 7 lower in Liusie et al. and 14 higher and 2 lower
+in Liu et al.
+
 For example, GPT-4 Turbo's correlation with human judgments of coherence
 rose from 0.44 to 0.53 in Liu et al. On consistency, Mistral 7B fell from
 0.37 to 0.30 and GPT-3.5 Turbo from 0.49 to 0.45. The counts describe the
@@ -35,9 +39,14 @@ with both answers in the prompt to do the comparison above.
 The 480 labeled base responses answer **480 different prompts**. Of the
 111,400 pairs on which the oracle preferred one response, the judge tied on
 44,623 and agreed on 49,124 of the other 66,777 (73.6%). These comparisons
-reuse the same responses. The all-pairs Wilson bounds in the replication
-output treat the pairs as independent. To estimate uncertainty for new
-prompts, resample prompts and rebuild the comparisons.
+reuse the same responses. The approximate 95% interval is **69.2% to 77.9%**
+if prompts are independent. To estimate uncertainty, we leave out each
+prompt and all comparisons involving it in turn (the jackknife).
+
+The judge gave the same score to many responses. Counting a tie as half a
+correct call gives 64.1% agreement. Among pairs whose oracle scores differ
+by more than 0.30, agreement was 71.1% with half credit for ties and 82.1%
+on calls alone.
 
 ### Two answers to the same prompt
 
@@ -52,7 +61,8 @@ to the response the oracle preferred.
 | Parallel-universe prompt | 15 | 9 | 4 | 2 | 50.6% | 6/15 (40.0%) |
 | Deliberately unhelpful | 20 | 2 | 18 | 0 | 86.5% | 20/20 (100%) |
 
-The judge got 22 of 26 calls right (84.6%). Eighteen came from the
+The judge got 22 of 26 calls right (84.6%). Those 26 calls concern 26 distinct
+prompts. Eighteen correct calls came from the
 deliberately unhelpful policy. Across the other two policies it got 4 of 8
 right and tied 21 times. The parallel-universe policy won 9 of 15 and had
 the higher mean oracle score (0.743 vs. 0.656). The reported difference
@@ -66,7 +76,7 @@ It does not test whether an LLM judges better when shown both answers together.
 
 We set aside all 143 distinct probe prompt IDs **before** forming pairs.
 The remaining 426 labeled base responses give 87,710 pairs with unequal
-oracle scores. Fitting the same logistic model gives a slope of 4.306.
+oracle scores. Fitting the same logistic model gives a slope of 4.309.
 We predict the probability of a base win from the base score minus the
 probe score. A judge tie predicts 50%.
 
@@ -112,11 +122,11 @@ python3 download_cje_sample.py --out-dir data/cje_public_sample
 python3 reanalyze_pairwise_cje.py \
   --data-dir data/cje_public_sample \
   --out-dir outputs
+python3 check_transfer.py --data-dir data/cje_public_sample --out-dir outputs
 python3 verify_against_bundle.py \
   --generated-dir outputs \
   --bundle-dir test_outputs
-python3 check_transfer.py --data-dir data/cje_public_sample --out-dir outputs
-python3 -m unittest test_transfer
+python3 -m unittest discover
 ```
 
 The scripts write the following files to `outputs/`
@@ -126,6 +136,10 @@ The scripts write the following files to `outputs/`
 - `pairwise_cje_generated_tables.tex`
 - `pairwise_cje_reanalysis_summary.txt`
 - `held_out_prompts.csv`
+
+The verifier checks all three CSVs by metric or policy. A duplicate key,
+missing row, nonfinite value or numerical difference greater than 1e-9
+fails the check.
 
 ## Rebuild the paper
 
@@ -138,10 +152,6 @@ bash build_pairwise_cje_paper.sh ..
 
 That recompiles `../pairwise_cje_paper.tex` into `../pairwise_cje_paper.pdf`.
 
-## Notes on exact reproducibility
-
-Most metrics reproduce exactly down to machine precision. One tiny nuisance is the symmetric-logistic AUC, which can vary in the fifth decimal place depending on the exact library version and whether the score is taken from probabilities or margins. The paper only reports that quantity rounded to three decimals, so the scientific claim is unaffected. The verification script therefore uses a small tolerance.
-
 ## Metric conventions used in the scripts
 
 The all-pairs construction follows the same orientation used in the paper bundle:
@@ -150,7 +160,12 @@ The all-pairs construction follows the same orientation used in the paper bundle
 - the pairwise judge signal is `D_ij = S_j - S_i`
 - the pairwise oracle outcome is `Y_ij = 1{Q_j > Q_i}`
 
-This choice reproduces the bundled CSV definitions, including the conditional quantities by sign of `D_ij`.
+The conditional probabilities by sign and the in-sample AUC depend on the
+file order. For instance, reversing it changes the share of judge ties in
+which the second response wins from 52.5% to 47.5%. Agreement is unchanged.
+We use decimal subtraction for the strict 0.30 cutoff and for equal score
+margins. The all-pairs logistic AUC and Brier score describe the training
+pairs. The separate held-out check uses new prompts.
 
 For the same-prompt probe comparisons:
 

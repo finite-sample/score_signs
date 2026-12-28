@@ -7,12 +7,17 @@ import numpy as np
 import pandas as pd
 from scipy.special import expit
 
-from reanalyze_pairwise_cje import fit_symmetric_logit, load_jsonl, resolve_data_paths
+from reanalyze_pairwise_cje import (
+    fit_symmetric_logit,
+    labeled_responses,
+    load_jsonl,
+    resolve_data_paths,
+)
 
 
 def labels(path):
     """Keep one labeled response per prompt within a policy."""
-    data = pd.DataFrame(load_jsonl(path)).dropna(subset=["oracle_label"])
+    data = labeled_responses(load_jsonl(path))
     scores = data.set_index("prompt_id", verify_integrity=True)
     return scores[["judge_score", "oracle_label"]]
 
@@ -72,9 +77,7 @@ def main():
         [{"policy": name, **compare(base, data, beta)} for name, data in probes.items()]
     )
     args.out_dir.mkdir(exist_ok=True, parents=True)
-    summary.to_csv(
-        args.out_dir / "held_out_prompts.csv", index=False, float_format="%.6f"
-    )
+    summary.to_csv(args.out_dir / "held_out_prompts.csv", index=False, float_format="%.6f")
     print(summary.to_string(index=False))
 
 

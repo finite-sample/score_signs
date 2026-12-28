@@ -16,8 +16,8 @@ import json
 import math
 import pathlib
 from dataclasses import dataclass
-from itertools import combinations
-from typing import Dict, Iterable, List, Sequence, Tuple
+from decimal import Decimal
+from typing import Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
@@ -53,15 +53,19 @@ def resolve_data_paths(data_dir: pathlib.Path) -> Paths:
         return Paths(flat["base"], flat["clone"], flat["parallel"], flat["unhelpful"])
     if all(path.exists() for path in nested.values()):
         return Paths(nested["base"], nested["clone"], nested["parallel"], nested["unhelpful"])
-    missing = [str(path) for path in flat.values() if not path.exists()] + [str(path) for path in nested.values() if not path.exists()]
+    missing = [str(path) for path in flat.values() if not path.exists()] + [
+        str(path) for path in nested.values() if not path.exists()
+    ]
     raise FileNotFoundError(
-        "Could not find the expected CJE sample files in flat or nested layout. Missing examples include: "
+        "CJE sample files missing from flat and nested layouts. Missing paths: "
         + ", ".join(missing[:4])
     )
 
 
 def load_jsonl(path: pathlib.Path) -> List[dict]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
 
 
 def wilson_interval(successes: int, n: int, z: float = 1.959963984540054) -> Tuple[float, float]:
@@ -79,17 +83,18 @@ def tie_aware_c_index(signal: np.ndarray, outcome: np.ndarray) -> float:
 
 
 def fit_symmetric_logit(signal: np.ndarray, outcome: np.ndarray) -> Tuple[float, float, float]:
-    # This configuration matches the bundled beta and Brier score exactly.
+
     model = LogisticRegression(
         fit_intercept=False,
         C=2.0,
+        tol=1e-12,
         solver="lbfgs",
         max_iter=10000,
     )
     model.fit(signal.reshape(-1, 1), outcome)
     beta = float(model.coef_[0, 0])
     probs = model.predict_proba(signal.reshape(-1, 1))[:, 1]
-    auc = float(roc_auc_score(outcome, probs))
+    auc = float(roc_auc_score(outcome, beta * signal))
     brier = float(brier_score_loss(outcome, probs))
     return beta, auc, brier
 
@@ -104,7 +109,9 @@ def compute_pointwise_metrics(base_labeled: pd.DataFrame) -> Dict[str, float]:
     metrics["pointwise_kendall_tau"] = float(stats.kendalltau(judge, oracle).statistic)
     metrics["pointwise_mae_identity"] = float(np.mean(np.abs(judge - oracle)))
     metrics["pointwise_rmse_identity"] = float(np.sqrt(np.mean((judge - oracle) ** 2)))
-    metrics["pointwise_r2_identity"] = float(1.0 - np.sum((oracle - judge) ** 2) / np.sum((oracle - oracle.mean()) ** 2))
+    metrics["pointwise_r2_identity"] = float(
+        1.0 - np.sum((oracle - judge) ** 2) / np.sum((oracle - oracle.mean()) ** 2)
+    )
     metrics["judge_mean"] = float(judge.mean())
     metrics["oracle_mean"] = float(oracle.mean())
     metrics["judge_sd"] = float(judge.std(ddof=1))
@@ -115,27 +122,43 @@ def compute_pointwise_metrics(base_labeled: pd.DataFrame) -> Dict[str, float]:
     return metrics
 
 
+def labeled_responses(records):
+    """Use each labeled prompt once per policy, retaining the response order."""
+    data = pd.DataFrame(records).dropna(subset=["oracle_label"])
+    if data.prompt_id.isna().any() or data.prompt_id.duplicated().any():
+        raise ValueError("Each labeled response needs a unique prompt ID within policy.")
+    if not np.isfinite(data[["oracle_label", "judge_score"]]).all().all():
+        raise ValueError("Labeled responses require finite judge and oracle scores.")
+    return data
+
+
+def prompt_interval(n, i, j, correct):
+    """Delete one prompt and all its incident comparisons in each jackknife replicate."""
+    hits = correct.sum()
+    counts = np.bincount(np.r_[i, j], minlength=n)
+    wins = np.bincount(np.r_[i[correct], j[correct]], minlength=n)
+    if (counts == len(i)).any():
+        raise ValueError("Need eligible comparisons after removing each prompt.")
+    leave_one_out = (hits - wins) / (len(i) - counts)
+    se = np.sqrt(n - 1) * leave_one_out.std()
+    limit = stats.t.ppf(0.975, n - 1) * se
+    return np.clip([hits / len(i) - limit, hits / len(i) + limit], 0, 1)
+
+
 def compute_random_pair_metrics(base_labeled: pd.DataFrame) -> Dict[str, float]:
-    judge = base_labeled["judge_score"].astype(float).to_numpy()
-    oracle = base_labeled["oracle_label"].astype(float).to_numpy()
-
-    rows: List[Tuple[float, float, float]] = []
-    for i, j in combinations(range(len(base_labeled)), 2):
-        if oracle[i] == oracle[j]:
-            continue
-        # Orientation chosen to match the bundled CSVs: j - i.
-        signal = float(judge[j] - judge[i])
-        outcome = float(oracle[j] > oracle[i])
-        gap = float(abs(oracle[j] - oracle[i]))
-        rows.append((signal, outcome, gap))
-
-    arr = np.array(rows, dtype=float)
-    signal = arr[:, 0]
-    outcome = arr[:, 1]
-    gap = arr[:, 2]
+    # Subtract as printed. Binary subtraction can put a gap of exactly 0.30
+    # above the threshold or split equal margins into different AUC ranks.
+    judge = np.array([Decimal(str(x)) for x in base_labeled.judge_score])
+    oracle = np.array([Decimal(str(x)) for x in base_labeled.oracle_label])
+    i, j = np.triu_indices(len(judge), k=1)
+    keep = oracle[i] != oracle[j]
+    i, j = i[keep], j[keep]
+    signal = (judge[j] - judge[i]).astype(float)
+    outcome = (oracle[j] > oracle[i]).astype(float)
+    gap = np.abs(oracle[j] - oracle[i])
 
     metrics: Dict[str, float] = {}
-    metrics["random_pair_n"] = float(len(arr))
+    metrics["random_pair_n"] = float(len(signal))
     metrics["random_pair_p_oracle_win_given_positive_margin"] = float(outcome[signal > 0].mean())
     metrics["random_pair_p_oracle_win_given_zero_margin"] = float(outcome[signal == 0].mean())
     metrics["random_pair_p_oracle_win_given_negative_margin"] = float(outcome[signal < 0].mean())
@@ -143,13 +166,15 @@ def compute_random_pair_metrics(base_labeled: pd.DataFrame) -> Dict[str, float]:
     nonzero = signal != 0
     nonzero_correct = (signal[nonzero] > 0) == (outcome[nonzero] == 1.0)
     metrics["random_pair_non_tie_accuracy"] = float(nonzero_correct.mean())
-    ci_low, ci_high = wilson_interval(int(nonzero_correct.sum()), int(nonzero.sum()))
+    ci_low, ci_high = prompt_interval(len(judge), i[nonzero], j[nonzero], nonzero_correct)
     metrics["random_pair_non_tie_accuracy_ci_low"] = float(ci_low)
     metrics["random_pair_non_tie_accuracy_ci_high"] = float(ci_high)
     metrics["random_pair_tie_aware_c_index"] = tie_aware_c_index(signal, outcome)
 
-    large_gap = gap > 0.3
-    metrics["random_pair_tie_aware_c_index_oracle_gap_gt_0.3"] = tie_aware_c_index(signal[large_gap], outcome[large_gap])
+    large_gap = gap > Decimal("0.30")
+    metrics["random_pair_tie_aware_c_index_oracle_gap_gt_0.3"] = tie_aware_c_index(
+        signal[large_gap], outcome[large_gap]
+    )
     large_gap_nonzero = large_gap & nonzero
     large_gap_correct = (signal[large_gap_nonzero] > 0) == (outcome[large_gap_nonzero] == 1.0)
     metrics["random_pair_non_tie_accuracy_oracle_gap_gt_0.3"] = float(large_gap_correct.mean())
@@ -161,7 +186,9 @@ def compute_random_pair_metrics(base_labeled: pd.DataFrame) -> Dict[str, float]:
     return metrics
 
 
-def compute_same_prompt_metrics(base_labeled: pd.DataFrame, probes: Dict[str, List[dict]]) -> Tuple[Dict[str, float], pd.DataFrame]:
+def compute_same_prompt_metrics(
+    base_labeled: pd.DataFrame, probes: Dict[str, List[dict]]
+) -> Tuple[Dict[str, float], pd.DataFrame]:
     base_by_prompt = {row["prompt_id"]: row for row in base_labeled.to_dict(orient="records")}
 
     pair_rows: List[dict] = []
@@ -169,7 +196,7 @@ def compute_same_prompt_metrics(base_labeled: pd.DataFrame, probes: Dict[str, Li
 
     for policy, records in probes.items():
         policy_rows: List[dict] = []
-        for record in records:
+        for record in labeled_responses(records).to_dict(orient="records"):
             base_row = base_by_prompt.get(record["prompt_id"])
             if base_row is None:
                 continue
@@ -188,7 +215,9 @@ def compute_same_prompt_metrics(base_labeled: pd.DataFrame, probes: Dict[str, Li
         policy_df = pd.DataFrame(policy_rows)
         non_tie = policy_df[policy_df["judge_diff"] != 0].copy()
         if len(non_tie) > 0:
-            accuracy = float(((non_tie["judge_diff"] > 0).astype(float) == non_tie["oracle_base_win"]).mean())
+            accuracy = float(
+                ((non_tie["judge_diff"] > 0).astype(float) == non_tie["oracle_base_win"]).mean()
+            )
         else:
             accuracy = float("nan")
         per_policy_rows.append(
@@ -207,7 +236,11 @@ def compute_same_prompt_metrics(base_labeled: pd.DataFrame, probes: Dict[str, Li
     pair_df = pd.DataFrame(pair_rows)
     per_policy_df = pd.DataFrame(per_policy_rows)
     non_tie = pair_df[pair_df["judge_diff"] != 0].copy()
-    non_tie_correct = ((non_tie["judge_diff"] > 0).astype(float) == non_tie["oracle_base_win"]).astype(int)
+    non_tie_correct = (
+        (non_tie["judge_diff"] > 0).astype(float) == non_tie["oracle_base_win"]
+    ).astype(int)
+    if non_tie.prompt_id.duplicated().any():
+        raise ValueError("Wilson interval requires distinct prompts among judge calls.")
     ci_low, ci_high = wilson_interval(int(non_tie_correct.sum()), int(len(non_tie_correct)))
 
     metrics = {
@@ -227,13 +260,15 @@ def compute_same_prompt_metrics(base_labeled: pd.DataFrame, probes: Dict[str, Li
 
 def write_metrics_csv(metrics: Dict[str, float], out_path: pathlib.Path) -> None:
     with out_path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
+        writer = csv.writer(f, lineterminator="\n")
         writer.writerow(["metric", "value"])
         for key, value in metrics.items():
             writer.writerow([key, value])
 
 
-def write_tables_tex(metrics: Dict[str, float], per_policy: pd.DataFrame, out_path: pathlib.Path) -> None:
+def write_tables_tex(
+    metrics: Dict[str, float], per_policy: pd.DataFrame, out_path: pathlib.Path
+) -> None:
     def g(key: str) -> float:
         return float(metrics[key])
 
@@ -259,25 +294,54 @@ def write_tables_tex(metrics: Dict[str, float], per_policy: pd.DataFrame, out_pa
             ("Share with judge score exactly $0.85$", f"{g('pct_judge_eq_0.85'):.3f}"),
         ]
         for label, value in pointwise_rows:
-            f.write(f"{label} & {value} \\\n")
+            f.write(f"{label} & {value} \\\\\n")
         f.write("\n")
 
         f.write("% Pairwise table rows\n")
         pairwise_rows = [
             ("Oracle-comparable unordered pairs", f"{int(g('random_pair_n')):,}"),
-            ("$\\Pr(\\text{oracle higher} \\mid D_{ij} > 0)$", f"{g('random_pair_p_oracle_win_given_positive_margin'):.3f}"),
-            ("$\\Pr(\\text{oracle higher} \\mid D_{ij} = 0)$", f"{g('random_pair_p_oracle_win_given_zero_margin'):.3f}"),
-            ("$\\Pr(\\text{oracle higher} \\mid D_{ij} < 0)$", f"{g('random_pair_p_oracle_win_given_negative_margin'):.3f}"),
+            (
+                "$\\Pr(\\text{oracle higher} \\mid D_{ij} > 0)$",
+                f"{g('random_pair_p_oracle_win_given_positive_margin'):.3f}",
+            ),
+            (
+                "$\\Pr(\\text{oracle higher} \\mid D_{ij} = 0)$",
+                f"{g('random_pair_p_oracle_win_given_zero_margin'):.3f}",
+            ),
+            (
+                "$\\Pr(\\text{oracle higher} \\mid D_{ij} < 0)$",
+                f"{g('random_pair_p_oracle_win_given_negative_margin'):.3f}",
+            ),
             ("Accuracy when judge margin is non-zero", f"{g('random_pair_non_tie_accuracy'):.3f}"),
+            (
+                "95\\% prompt jackknife interval",
+                f"[{g('random_pair_non_tie_accuracy_ci_low'):.3f}, "
+                f"{g('random_pair_non_tie_accuracy_ci_high'):.3f}]",
+            ),
             ("Tie-aware concordance index", f"{g('random_pair_tie_aware_c_index'):.3f}"),
-            ("Tie-aware concordance index for oracle gap $> 0.3$", f"{g('random_pair_tie_aware_c_index_oracle_gap_gt_0.3'):.3f}"),
-            ("Accuracy for oracle gap $> 0.3$ and non-zero judge margin", f"{g('random_pair_non_tie_accuracy_oracle_gap_gt_0.3'):.3f}"),
-            ("Symmetric logistic slope on $D_{ij}$", f"{g('random_pair_symmetric_logit_beta'):.3f}"),
-            ("AUC of symmetric logistic fit", f"{g('random_pair_symmetric_logit_auc'):.3f}"),
-            ("Brier score of symmetric logistic fit", f"{g('random_pair_symmetric_logit_brier'):.3f}"),
+            (
+                "Tie-aware concordance index for oracle gap $> 0.3$",
+                f"{g('random_pair_tie_aware_c_index_oracle_gap_gt_0.3'):.3f}",
+            ),
+            (
+                "Accuracy for oracle gap $> 0.3$ and non-zero judge margin",
+                f"{g('random_pair_non_tie_accuracy_oracle_gap_gt_0.3'):.3f}",
+            ),
+            (
+                "Symmetric logistic slope on $D_{ij}$",
+                f"{g('random_pair_symmetric_logit_beta'):.3f}",
+            ),
+            (
+                "In-sample AUC of symmetric logistic fit",
+                f"{g('random_pair_symmetric_logit_auc'):.3f}",
+            ),
+            (
+                "In-sample Brier score of symmetric logistic fit",
+                f"{g('random_pair_symmetric_logit_brier'):.3f}",
+            ),
         ]
         for label, value in pairwise_rows:
-            f.write(f"{label} & {value} \\\n")
+            f.write(f"{label} & {value} \\\\\n")
         f.write("\n")
 
         f.write("% Same-prompt summary rows\n")
@@ -285,22 +349,30 @@ def write_tables_tex(metrics: Dict[str, float], per_policy: pd.DataFrame, out_pa
             ("Oracle-labeled same-prompt pairs", f"{int(g('same_prompt_pair_n')):,}"),
             ("Judge tie rate", f"{g('same_prompt_pair_tie_rate'):.3f}"),
             ("Non-tied judge comparisons", f"{int(g('same_prompt_pair_non_tie_n')):,}"),
-            ("Accuracy on non-tied judge comparisons", f"{g('same_prompt_pair_non_tie_accuracy'):.3f}"),
-            ("95\\% Wilson interval", f"[{g('same_prompt_pair_non_tie_accuracy_ci_low'):.3f}, {g('same_prompt_pair_non_tie_accuracy_ci_high'):.3f}]"),
+            (
+                "Accuracy on non-tied judge comparisons",
+                f"{g('same_prompt_pair_non_tie_accuracy'):.3f}",
+            ),
+            (
+                "95\\% Wilson interval",
+                f"[{g('same_prompt_pair_non_tie_accuracy_ci_low'):.3f}, "
+                f"{g('same_prompt_pair_non_tie_accuracy_ci_high'):.3f}]",
+            ),
             ("Tie-aware concordance index", f"{g('same_prompt_pair_tie_aware_c_index'):.3f}"),
         ]
         for label, value in same_prompt_rows:
-            f.write(f"{label} & {value} \\\n")
+            f.write(f"{label} & {value} \\\\\n")
         f.write("\n")
 
         f.write("% Per-policy same-prompt rows\n")
         for _, row in per_policy.iterrows():
             policy_name = row["policy"].replace("_", " ")
             f.write(
-                f"{policy_name} & {int(row['n_oracle_pairs'])} & {row['judge_tie_rate']:.3f} & {int(row['non_tie_n'])} & "
-                f"{row['non_tie_accuracy']:.3f} & {row['oracle_base_win_rate']:.3f} & {row['mean_judge_diff']:.3f} & {row['mean_oracle_diff']:.3f} \\\n"
+                f"{policy_name} & {int(row['n_oracle_pairs'])} "
+                f"& {row['judge_tie_rate']:.3f} & {int(row['non_tie_n'])} & "
+                f"{row['non_tie_accuracy']:.3f} & {row['oracle_base_win_rate']:.3f} "
+                f"& {row['mean_judge_diff']:.3f} & {row['mean_oracle_diff']:.3f} \\\\\n"
             )
-
 
 
 def write_summary(metrics: Dict[str, float], out_path: pathlib.Path) -> None:
@@ -318,7 +390,6 @@ def write_summary(metrics: Dict[str, float], out_path: pathlib.Path) -> None:
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=pathlib.Path, required=True)
@@ -329,7 +400,7 @@ def main() -> None:
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     base = load_jsonl(paths.base)
-    base_labeled = pd.DataFrame([row for row in base if "oracle_label" in row])
+    base_labeled = labeled_responses(base)
     probes = {
         "clone": load_jsonl(paths.clone_probe),
         "parallel_universe_prompt": load_jsonl(paths.parallel_probe),
