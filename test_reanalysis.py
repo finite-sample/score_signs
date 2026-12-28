@@ -91,3 +91,37 @@ class TestBundle(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify(files, bundle)
                 shutil.copyfile(bundle / path.name, path)
+
+
+class TestOverlap(unittest.TestCase):
+    def setUp(self):
+        self.row = {"prompt_id": "p", "oracle_label": 0.6, "judge_score": 0.6}
+        self.base = pd.DataFrame([self.row])
+        self.call = dict(self.row, oracle_label=0.2, judge_score=0.3)
+
+    def test_direct_call_rejects_duplicate_base(self):
+        from reanalyze_pairwise_cje import compute_same_prompt_metrics
+
+        with self.assertRaisesRegex(ValueError, "unique prompt"):
+            compute_same_prompt_metrics(pd.concat([self.base, self.base]), {"clone": [self.call]})
+
+    def test_empty_policy_has_a_clear_diagnostic(self):
+        from reanalyze_pairwise_cje import compute_same_prompt_metrics
+
+        for probes in [[], [self.row], [dict(self.call, prompt_id="absent")]]:
+            with self.subTest(probes=probes), self.assertRaisesRegex(ValueError, "clone"):
+                compute_same_prompt_metrics(self.base, {"clone": probes})
+
+    def test_repeated_ties_count_as_pairs_but_not_calls(self):
+        from reanalyze_pairwise_cje import compute_same_prompt_metrics
+
+        base = pd.DataFrame([self.row, dict(self.row, prompt_id="q")])
+        tie = dict(self.call, judge_score=0.6)
+        q_call = dict(self.call, prompt_id="q")
+        metrics, _ = compute_same_prompt_metrics(base, {"clone": [tie, q_call], "other": [tie]})
+        self.assertEqual(metrics["same_prompt_pair_n"], 3)
+        self.assertEqual(metrics["same_prompt_pair_non_tie_n"], 1)
+        self.assertAlmostEqual(metrics["same_prompt_pair_tie_rate"], 2 / 3)
+        self.assertAlmostEqual(metrics["same_prompt_pair_tie_aware_c_index"], 2 / 3)
+        with self.assertRaisesRegex(ValueError, "distinct prompts"):
+            compute_same_prompt_metrics(base, {"clone": [q_call], "other": [q_call]})

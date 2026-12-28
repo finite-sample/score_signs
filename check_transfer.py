@@ -39,6 +39,8 @@ def compare(base, probe, beta):
     matched = base.join(probe, how="inner", rsuffix="_probe", validate="one_to_one")
     gap = matched.oracle_label - matched.oracle_label_probe
     usable = matched.loc[gap != 0]
+    if usable.empty:
+        raise ValueError("No matched prompts with distinct oracle scores.")
     difference = gap.loc[usable.index]
     margin = usable.judge_score - usable.judge_score_probe
     win = (difference > 0).astype(float)

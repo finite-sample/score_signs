@@ -124,12 +124,19 @@ def compute_pointwise_metrics(base_labeled: pd.DataFrame) -> Dict[str, float]:
 
 def labeled_responses(records):
     """Use each labeled prompt once per policy, retaining the response order."""
-    data = pd.DataFrame(records).dropna(subset=["oracle_label"])
+    data = pd.DataFrame(records)
+    if data.empty:
+        raise ValueError("No response records.")
+    data = data.dropna(subset=["oracle_label"])
+    validate_labels(data)
+    return data
+
+
+def validate_labels(data):
     if data.prompt_id.isna().any() or data.prompt_id.duplicated().any():
         raise ValueError("Each labeled response needs a unique prompt ID within policy.")
     if not np.isfinite(data[["oracle_label", "judge_score"]]).all().all():
         raise ValueError("Labeled responses require finite judge and oracle scores.")
-    return data
 
 
 def prompt_interval(n, i, j, correct):
@@ -146,6 +153,7 @@ def prompt_interval(n, i, j, correct):
 
 
 def compute_random_pair_metrics(base_labeled: pd.DataFrame) -> Dict[str, float]:
+    validate_labels(base_labeled)
     # Subtract as printed. Binary subtraction can put a gap of exactly 0.30
     # above the threshold or split equal margins into different AUC ranks.
     judge = np.array([Decimal(str(x)) for x in base_labeled.judge_score])
@@ -189,12 +197,17 @@ def compute_random_pair_metrics(base_labeled: pd.DataFrame) -> Dict[str, float]:
 def compute_same_prompt_metrics(
     base_labeled: pd.DataFrame, probes: Dict[str, List[dict]]
 ) -> Tuple[Dict[str, float], pd.DataFrame]:
+    validate_labels(base_labeled)
+    if not probes:
+        raise ValueError("No probe policies to compare.")
     base_by_prompt = {row["prompt_id"]: row for row in base_labeled.to_dict(orient="records")}
 
     pair_rows: List[dict] = []
     per_policy_rows: List[dict] = []
 
     for policy, records in probes.items():
+        if not records:
+            raise ValueError(f"{policy} has no response records.")
         policy_rows: List[dict] = []
         for record in labeled_responses(records).to_dict(orient="records"):
             base_row = base_by_prompt.get(record["prompt_id"])
@@ -212,6 +225,8 @@ def compute_same_prompt_metrics(
             policy_rows.append(row)
             pair_rows.append(row)
 
+        if not policy_rows:
+            raise ValueError(f"{policy} has no matched prompts with distinct oracle scores.")
         policy_df = pd.DataFrame(policy_rows)
         non_tie = policy_df[policy_df["judge_diff"] != 0].copy()
         if len(non_tie) > 0:

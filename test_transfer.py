@@ -30,3 +30,9 @@ class TestTransfer(unittest.TestCase):
         self.assertAlmostEqual(ab["brier"], ba["brier"])
         self.assertAlmostEqual(ab["predicted_base_win_rate"], (1 / (1 + np.exp(-0.1)) + 0.5) / 2)
         self.assertAlmostEqual(ab["predicted_base_win_rate"] + ba["predicted_base_win_rate"], 1)
+
+    def test_no_eligible_match(self):
+        data = pd.DataFrame({"judge_score": [0.9], "oracle_label": [0.6]})
+        for probe in [data, data.rename(index={0: 1})]:
+            with self.assertRaisesRegex(ValueError, "distinct oracle"):
+                compare(data, probe, 1.0)

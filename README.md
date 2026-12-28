@@ -50,10 +50,10 @@ on calls alone.
 
 ### Two answers to the same prompt
 
-Of 150 probe responses, 55 had a labeled base response to the same prompt.
-The oracle tied on six. Here is what happened on the remaining 49 comparisons
-(48 distinct prompts). A call is correct when the higher judge score goes
-to the response the oracle preferred.
+All 150 probe responses had a base response to the same prompt. In 55
+comparisons the base response had an oracle label. The oracle tied on
+six, leaving 49 comparisons on 48 distinct prompts. A call is correct
+when the higher judge score goes to the response the oracle preferred.
 
 | Compared with base | Pairs | Judge ties | Correct calls | Wrong calls | Predicted base win rate | Oracle base wins |
 |---|---:|---:|---:|---:|---:|---:|
@@ -62,11 +62,17 @@ to the response the oracle preferred.
 | Deliberately unhelpful | 20 | 2 | 18 | 0 | 86.5% | 20/20 (100%) |
 
 The judge got 22 of 26 calls right (84.6%). Those 26 calls concern 26 distinct
-prompts. Eighteen correct calls came from the
-deliberately unhelpful policy. Across the other two policies it got 4 of 8
+prompts. One prompt appeared twice among the 49 comparisons. The judge
+tied both times. Counting each comparison once gives a 46.9% tie rate
+(23/49). Giving each prompt equal weight gives 45.8% (22/48). Eighteen correct calls came
+from the deliberately unhelpful policy. Across the other two policies it got 4 of 8
 right and tied 21 times. The parallel-universe policy won 9 of 15 and had
 the higher mean oracle score (0.743 vs. 0.656). The reported difference
 of −0.087 is **base minus probe**.
+
+The 84.6% and 73.6% rates describe different comparisons that share some
+base responses. Their difference cannot tell us whether the judge is better
+at comparing answers to the same prompt.
 
 ### Separate check of win probabilities
 
